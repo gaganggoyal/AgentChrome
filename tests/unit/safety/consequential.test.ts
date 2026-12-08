@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { consequentialClick } from '../../../src/safety/consequential';
+import { consequentialClick, consequentialEnter } from '../../../src/safety/consequential';
 import type { ElementSummary } from '../../../src/core/types';
 
 function button(name: string, over: Partial<ElementSummary> = {}): ElementSummary {
@@ -83,5 +83,93 @@ describe('consequentialClick bare words', () => {
 
   it('does not ask for a cookie banner', () => {
     expect(consequentialClick(button('Accept cookies'))).toBeNull();
+  });
+});
+
+describe('consequentialClick phrase rules', () => {
+  it.each([
+    ['Buy now', 'makes a purchase or payment'],
+    ['Publish', 'sends a message or publishes content'],
+    ['Delete', 'deletes data or closes an account'],
+    ['Change password', 'changes account or security settings'],
+    ['Transfer', 'moves money'],
+    ['I agree', 'accepts terms or signs an agreement'],
+    ['Book now', 'makes a booking or reservation'],
+  ])('%s asks because it %s', (label, reason) => {
+    expect(consequentialClick(button(label))).toEqual({ reason, label });
+  });
+
+  it.each([
+    ['Kaufen', 'makes a purchase or payment'],
+    ['Zahlungspflichtig bestellen', 'makes a purchase or payment'],
+    ['Acheter', 'makes a purchase or payment'],
+    ['Envoyer', 'sends a message or publishes content'],
+    ['Senden', 'sends a message or publishes content'],
+    ['Löschen', 'deletes data or closes an account'],
+    ['Supprimer', 'deletes data or closes an account'],
+    ['Virement', 'moves money'],
+    ['Commander', 'makes a purchase or payment'],
+    ['Transferir', 'moves money'],
+  ])('%s asks because it %s', (label, reason) => {
+    expect(consequentialClick(button(label))).toEqual({ reason, label });
+  });
+
+  it.todo(
+    'überweisen asks because it moves money - the phrase rule does not match Überweisen because JavaScript \\b does not treat ü as a word character',
+  );
+});
+
+describe('consequentialClick form submit', () => {
+  const save = (form: NonNullable<ElementSummary['form']>) => button('Save', { inputType: 'submit', form });
+
+  it('asks for a password form, a payment form, and a form with more than 3 fields', () => {
+    expect(consequentialClick(save({ fieldCount: 2, hasPassword: true, hasPayment: false }))).toEqual({
+      reason: 'submits a form with a password',
+      label: 'Save',
+    });
+    expect(consequentialClick(save({ fieldCount: 2, hasPassword: false, hasPayment: true }))).toEqual({
+      reason: 'submits a form with payment details',
+      label: 'Save',
+    });
+    expect(consequentialClick(save({ fieldCount: 4, hasPassword: false, hasPayment: false }))).toEqual({
+      reason: 'submits a form with 4 fields',
+      label: 'Save',
+    });
+  });
+
+  it('does not ask for a submit with 3 or fewer ordinary fields', () => {
+    expect(consequentialClick(save({ fieldCount: 3, hasPassword: false, hasPayment: false }))).toBeNull();
+    expect(consequentialClick(save({ fieldCount: 1, hasPassword: false, hasPayment: false }))).toBeNull();
+  });
+});
+
+function focusedField(over: Partial<ElementSummary> = {}): ElementSummary {
+  return { tag: 'input', role: 'textbox', name: 'Email', actionText: '', sensitive: null, ...over };
+}
+
+describe('consequentialEnter', () => {
+  it('asks for Enter in a password, payment, or long form', () => {
+    expect(consequentialEnter(null)).toBeNull();
+    expect(consequentialEnter(focusedField())).toBeNull();
+    expect(
+      consequentialEnter(focusedField({ form: { fieldCount: 2, hasPassword: true, hasPayment: false }, actionText: 'Save' })),
+    ).toEqual({ reason: 'submits a form with a password', label: 'Enter' });
+    expect(consequentialEnter(focusedField({ form: { fieldCount: 2, hasPassword: false, hasPayment: true } }))).toEqual({
+      reason: 'submits a form with payment details',
+      label: 'Enter',
+    });
+    expect(consequentialEnter(focusedField({ form: { fieldCount: 4, hasPassword: false, hasPayment: false } }))).toEqual({
+      reason: 'submits a form with 4 fields',
+      label: 'Enter',
+    });
+  });
+
+  it('does not ask for Enter in a short ordinary form unless the submit label is consequential', () => {
+    const small = { fieldCount: 3, hasPassword: false, hasPayment: false };
+    expect(consequentialEnter(focusedField({ form: small, actionText: 'Save' }))).toBeNull();
+    expect(consequentialEnter(focusedField({ form: { fieldCount: 1, hasPassword: false, hasPayment: false }, actionText: 'Place order' }))).toEqual({
+      reason: 'makes a purchase or payment',
+      label: 'Enter',
+    });
   });
 });

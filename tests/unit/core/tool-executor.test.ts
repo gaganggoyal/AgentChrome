@@ -48,11 +48,14 @@ function harness(opts: {
   strictInjection?: boolean;
   answer?: string;
   plan?: { approved: boolean; feedback?: string };
+  scrollMoved?: boolean;
+  onNavigate?: () => void;
 } = {}) {
   const tab: TabInfo = { tabId: 1, url: opts.url ?? 'https://shop.example/cart', title: 'Page', active: true };
   const checks: PermissionRequest[] = [];
   const seq: string[] = [];
   const points: Point[] = [];
+  const asked: string[] = [];
   const target = opts.element ?? null;
   const focused = opts.focused !== undefined ? opts.focused : target;
 
@@ -69,7 +72,10 @@ function harness(opts: {
   };
   const ui: UiBridge = {
     emit: () => {},
-    askUser: async () => opts.answer ?? '',
+    askUser: async (q) => {
+      asked.push(q.question);
+      return opts.answer ?? '';
+    },
     approvePlan: async () => opts.plan ?? { approved: true },
   };
   const page: PageTools = {
@@ -101,6 +107,7 @@ function harness(opts: {
     getTab: async () => tab,
     navigate: async (_id, url) => {
       seq.push('navigate');
+      opts.onNavigate?.();
       return { url, title: 'Landed' };
     },
     history: async () => {
@@ -126,7 +133,7 @@ function harness(opts: {
     drag: async () => {
       seq.push('drag');
     },
-    scroll: async () => ({ moved: false }),
+    scroll: async () => ({ moved: opts.scrollMoved ?? false }),
     typeText: async () => {
       seq.push('type');
     },
@@ -158,7 +165,7 @@ function harness(opts: {
       strictInjection: opts.strictInjection ?? false,
     },
   });
-  return { ex, checks, seq, points };
+  return { ex, checks, seq, points, asked };
 }
 
 async function run(h: ReturnType<typeof harness>, name: string, input: Record<string, unknown>) {
@@ -469,6 +476,12 @@ describe('scroll and plan results', () => {
     expect(firstText(out)).toBe('Scrolled down. The page did not move.');
   });
 
+  it('says exactly that it scrolled when the page moved', async () => {
+    const out = await run(harness({ scrollMoved: true }), 'scroll', { direction: 'down', amount: 3 });
+    expect(out.results[0]?.isError).toBe(false);
+    expect(firstText(out)).toBe('Scrolled down.');
+  });
+
   it('uses the spec plan sentences and keeps one sentence of guidance', async () => {
     const input = { domains: ['shop.example'], approach: ['Read the cart'] };
     const approved = await run(harness({ plan: { approved: true } }), 'update_plan', input);
@@ -548,5 +561,84 @@ describe('cut-off tool calls and injection stop', () => {
     expect(out.cancelled).toBe(false);
     expect(out.results[0]?.isError).toBe(false);
     expect(firstText(out)).toContain(INJECTION_PAGE);
+  });
+});
+
+function resultTexts(out: TurnOutput): string[] {
+  return out.results.map((r) => {
+    const block = r.content[0];
+    return block?.type === 'text' ? block.text : '';
+  });
+}
+
+describe('batch rule', () => {
+  it('does not run calls after the first failure, including ask_user', async () => {
+    const h = harness();
+    const out = await h.ex.runTurn(
+      [
+        { type: 'tool_call', id: 'a', name: 'navigate', input: { url: 'javascript:alert(1)' } },
+        { type: 'tool_call', id: 'b', name: 'left_click', input: { ref: 'ref_1' } },
+        { type: 'tool_call', id: 'c', name: 'ask_user', input: { question: 'Continue?' } },
+      ],
+      signal(),
+    );
+    expect(out.results.map((r) => [r.callId, r.name, r.isError])).toEqual([
+      ['a', 'navigate', true],
+      ['b', 'left_click', true],
+      ['c', 'ask_user', true],
+    ]);
+    expect(resultTexts(out)).toEqual([
+      'Error: Navigation refused. Only http and https URLs are allowed.',
+      'Not executed: an earlier action in this turn failed.',
+      'Not executed: an earlier action in this turn failed.',
+    ]);
+    expect(h.seq).toEqual([]);
+    expect(h.asked).toEqual([]);
+  });
+
+  it('answers the remaining calls with the cancelled text when the signal aborts', async () => {
+    const controller = new AbortController();
+    const h = harness({ onNavigate: () => controller.abort() });
+    const out = await h.ex.runTurn(
+      [
+        { type: 'tool_call', id: 'a', name: 'navigate', input: { url: 'https://example.com/' } },
+        { type: 'tool_call', id: 'b', name: 'left_click', input: { ref: 'ref_1' } },
+        { type: 'tool_call', id: 'c', name: 'ask_user', input: { question: 'Continue?' } },
+      ],
+      controller.signal,
+    );
+    expect(out.cancelled).toBe(true);
+    expect(out.results[0]?.isError).toBe(false);
+    expect(resultTexts(out)[0]).toBe('Navigated to https://example.com/ — Landed');
+    expect(out.results.slice(1).every((r) => r.isError)).toBe(true);
+    expect(resultTexts(out).slice(1)).toEqual([
+      'Cancelled: the user stopped the agent.',
+      'Cancelled: the user stopped the agent.',
+    ]);
+    expect(h.seq).toEqual(['site', 'navigate']);
+    expect(h.asked).toEqual([]);
+  });
+
+  it('answers every call, including the first, when the signal is already aborted', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const h = harness();
+    const out = await h.ex.runTurn(
+      [
+        { type: 'tool_call', id: 'a', name: 'navigate', input: { url: 'https://example.com/' } },
+        { type: 'tool_call', id: 'b', name: 'left_click', input: { ref: 'ref_1' } },
+        { type: 'tool_call', id: 'c', name: 'ask_user', input: { question: 'Continue?' } },
+      ],
+      controller.signal,
+    );
+    expect(out.cancelled).toBe(true);
+    expect(out.results.every((r) => r.isError)).toBe(true);
+    expect(resultTexts(out)).toEqual([
+      'Cancelled: the user stopped the agent.',
+      'Cancelled: the user stopped the agent.',
+      'Cancelled: the user stopped the agent.',
+    ]);
+    expect(h.seq).toEqual([]);
+    expect(h.asked).toEqual([]);
   });
 });
