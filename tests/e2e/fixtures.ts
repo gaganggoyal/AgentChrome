@@ -2,9 +2,16 @@
 // Settings go to chrome.storage.local; the API key goes to IndexedDB (DECISIONS 8, secrets.ts).
 // The side panel is opened as a tab. It is not a page the agent can control, so a script starts
 // with new_tab. M3 runs in Auto with confirmConsequentialInAuto off, so a multi-field form does
-// not stop on a prompt (those prompts are the next batch). buildSettings can turn that back on.
+// not stop on a prompt. buildSettings turns that back on for the safety tests.
 
-import { chromium, expect, test as base, type BrowserContext, type Page, type Worker } from '@playwright/test';
+import {
+  chromium,
+  expect,
+  test as base,
+  type BrowserContext,
+  type Page,
+  type Worker,
+} from '@playwright/test';
 import { mkdtemp, rm, access } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -52,7 +59,16 @@ interface Fixtures {
 
 interface Options {
   providerName: ProviderName;
+  /** Merged into `buildSettings`. M3 leaves this empty, so it stays on Auto with confirmations off. */
+  settingsOverrides: E2ESettingsOverrides;
+  /** False skips seeding, so the panel shows first-run setup. */
+  configured: boolean;
 }
+
+export type WorkerStop = 'cdp-stop-worker' | 'cdp-stop-all' | 'reload';
+
+const BUSY_PLACEHOLDER = 'The agent is working…';
+const IDLE_PLACEHOLDER = 'Reply or give a new task';
 
 export function providerIdFor(name: ProviderName): 'anthropic' | 'custom' {
   return name === 'anthropic' ? 'anthropic' : 'custom';
@@ -96,6 +112,8 @@ export function buildSettings(mockBase: string, provider: ProviderName, override
 
 export const test = base.extend<Fixtures & Options>({
   providerName: ['anthropic', { option: true }],
+  settingsOverrides: [{}, { option: true }],
+  configured: [true, { option: true }],
 
   // Playwright requires the first argument to be an object pattern.
   // eslint-disable-next-line no-empty-pattern -- this fixture has no dependencies
@@ -152,14 +170,27 @@ export const test = base.extend<Fixtures & Options>({
     await use(id);
   },
 
-  panel: async ({ context, extensionId, serviceWorker, mock, providerName }, use) => {
-    const providerId = providerIdFor(providerName);
-    await seedExtension(serviceWorker, buildSettings(mock.baseURL, providerName), providerId, E2E_API_KEY);
+  panel: async ({ context, extensionId, serviceWorker, mock, providerName, settingsOverrides, configured }, use) => {
+    if (configured) {
+      const providerId = providerIdFor(providerName);
+      await seedExtension(
+        serviceWorker,
+        buildSettings(mock.baseURL, providerName, settingsOverrides),
+        providerId,
+        E2E_API_KEY,
+      );
+    }
     const panel = context.pages()[0] ?? (await context.newPage());
     await panel.goto(`chrome-extension://${extensionId}/sidepanel.html`);
-    await expect(panel.getByRole('radio', { name: 'Auto' })).toHaveAttribute('aria-checked', 'true', { timeout: 20_000 });
-    await expect(panel.getByRole('combobox', { name: 'Model' })).toContainText('mock-model');
-    await expect(panel.getByRole('textbox', { name: 'Message' })).toBeVisible();
+    if (!configured) {
+      await expect(panel.getByRole('heading', { name: 'Set up a model' })).toBeVisible({ timeout: 20_000 });
+    } else {
+      const mode = settingsOverrides.mode ?? 'auto';
+      const modeLabel = mode === 'ask' ? 'Ask' : mode === 'plan' ? 'Plan' : 'Auto';
+      await expect(panel.getByRole('radio', { name: modeLabel })).toHaveAttribute('aria-checked', 'true', { timeout: 20_000 });
+      await expect(panel.getByRole('combobox', { name: 'Model' })).toContainText('mock-model');
+      await expect(panel.getByRole('textbox', { name: 'Message' })).toBeVisible();
+    }
     await use(panel);
   },
 
@@ -171,6 +202,8 @@ export const test = base.extend<Fixtures & Options>({
 async function seedExtension(worker: Worker, settings: Settings, providerId: string, apiKey: string): Promise<void> {
   const stored = await worker.evaluate(
     async (arg) => {
+      // Layout copied from src/storage/db.ts (DB_VERSION 1): database browser-agent,
+      // stores secrets (keyPath id), conversations (keyPath id, index updatedAt), runs (keyPath id).
       const open = indexedDB.open('browser-agent', 1);
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
         open.onupgradeneeded = () => {
@@ -225,12 +258,71 @@ async function waitForServiceWorker(context: BrowserContext): Promise<Worker> {
   throw new Error(`The extension service worker did not start.\nSeen:\n${seen || '(none)'}`);
 }
 
-/** Poll until the agent finishes. A prompt or a red notice fails immediately, with its text. */
-export async function finishRun(panel: Page, task: string): Promise<void> {
+/**
+ * The idle placeholder is already showing after the first task, so a later task must not treat it
+ * as "this run finished". Arm this before Send or Continue; it records the Stop button (or the
+ * busy placeholder) the moment React paints it, including a flash between polls.
+ */
+export async function watchForBusy(panel: Page): Promise<void> {
+  await panel.evaluate((busy) => {
+    const w = window as Window & { __e2eObs?: MutationObserver; __e2eSawBusy?: boolean };
+    w.__e2eObs?.disconnect();
+    w.__e2eSawBusy = false;
+    const mark = (): void => {
+      const stop = document.querySelector('button[title="Stop the agent"]');
+      const box = document.querySelector('textarea[aria-label="Message"]');
+      const shown = stop instanceof HTMLElement && stop.offsetParent !== null;
+      if (shown || box?.getAttribute('placeholder') === busy) w.__e2eSawBusy = true;
+    };
+    const obs = new MutationObserver(mark);
+    obs.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['placeholder', 'title', 'class'] });
+    w.__e2eObs = obs;
+    mark();
+  }, BUSY_PLACEHOLDER);
+}
+
+export async function waitUntilBusy(panel: Page): Promise<void> {
+  await expect
+    .poll(() => panel.evaluate(() => (window as Window & { __e2eSawBusy?: boolean }).__e2eSawBusy === true), {
+      timeout: 15_000,
+    })
+    .toBe(true);
+}
+
+/** Fill the composer and wait until this run has actually started. */
+export async function beginRun(panel: Page, task: string): Promise<void> {
   const box = panel.getByRole('textbox', { name: 'Message' });
   await box.fill(task);
+  await watchForBusy(panel);
   await panel.getByRole('button', { name: 'Send', exact: true }).click();
   await expect(panel.getByText(task, { exact: true })).toBeVisible();
+  await waitUntilBusy(panel);
+}
+
+/** The open prompt card. Throws if the run ended or failed before one appeared. */
+export async function waitForPrompt(panel: Page, name?: string | RegExp): Promise<void> {
+  const dialog = name === undefined ? panel.getByRole('dialog') : panel.getByRole('dialog', { name, exact: true });
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    if ((await dialog.count()) > 0 && (await dialog.first().isVisible())) return;
+    const placeholder = (await panel.getByRole('textbox', { name: 'Message' }).getAttribute('placeholder')) ?? '';
+    const running = (await panel.getByTitle('Stop the agent').count()) > 0;
+    if (placeholder === IDLE_PLACEHOLDER && !running) {
+      throw new Error(`The run ended before a prompt${name ? ` (${String(name)})` : ''} appeared.`);
+    }
+    const error = panel.locator('.border-red-300');
+    if ((await panel.getByRole('dialog').count()) === 0 && (await error.count()) > 0) {
+      throw new Error(`The run failed before a prompt:\n${(await error.first().innerText()).slice(0, 800)}`);
+    }
+    await panel.waitForTimeout(100);
+  }
+  const body = (await panel.locator('body').innerText()).slice(0, 1500);
+  throw new Error(`No prompt card appeared${name ? ` (${String(name)})` : ''}.\n${body}`);
+}
+
+/** Poll until the agent finishes. A prompt or a red notice fails immediately, with its text. */
+export async function waitForIdle(panel: Page): Promise<void> {
+  const box = panel.getByRole('textbox', { name: 'Message' });
   const deadline = Date.now() + 55_000;
   let last = 'pending';
   while (Date.now() < deadline) {
@@ -243,11 +335,39 @@ export async function finishRun(panel: Page, task: string): Promise<void> {
       throw new Error(`The run failed:\n${(await error.first().innerText()).slice(0, 800)}`);
     }
     last = (await box.getAttribute('placeholder')) ?? '';
-    if (last === 'Reply or give a new task') return;
+    if (last === IDLE_PLACEHOLDER) return;
     await panel.waitForTimeout(200);
   }
   const body = (await panel.locator('body').innerText()).slice(0, 2000);
   throw new Error(`The run did not finish (placeholder: ${last}).\n${body}`);
+}
+
+/** Start a task that is not expected to stop on a card, and wait until it is idle. */
+export async function finishRun(panel: Page, task: string): Promise<void> {
+  await beginRun(panel, task);
+  await waitForIdle(panel);
+}
+
+/** Conversations and runs as stored by the panel's extension origin. */
+export async function storedAgentData(panel: Page): Promise<{ conversations: string; runs: string }> {
+  return panel.evaluate(async () => {
+    const open = indexedDB.open('browser-agent');
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      open.onsuccess = () => resolve(open.result);
+      open.onerror = () => reject(open.error ?? new Error('indexedDB open failed'));
+    });
+    const dump = (store: string) =>
+      new Promise<unknown[]>((resolve, reject) => {
+        const tx = db.transaction(store, 'readonly');
+        const req = tx.objectStore(store).getAll();
+        req.onsuccess = () => resolve(req.result as unknown[]);
+        req.onerror = () => reject(req.error ?? new Error(`${store} read failed`));
+      });
+    const conversations = await dump('conversations');
+    const runs = await dump('runs');
+    db.close();
+    return { conversations: JSON.stringify(conversations), runs: JSON.stringify(runs) };
+  });
 }
 
 const PROMPT_BUTTONS: Record<Exclude<PromptChoice, 'continue' | 'reject'>, string> = {
@@ -269,25 +389,160 @@ export async function respondToPrompt(
 ): Promise<void> {
   const dialog = panel.getByRole('dialog');
   await expect(dialog).toBeVisible();
+  const before = (await dialog.getAttribute('aria-label')) ?? '';
   if (extra?.feedback) {
     await dialog.getByPlaceholder('Changes you want (optional, sent if you ask for changes)').fill(extra.feedback);
   }
   if (extra?.answer) await dialog.getByPlaceholder(/answer/i).fill(extra.answer);
   if (choice === 'continue') {
     await dialog.getByRole('button', { name: /Continue for \d+ more steps/ }).click();
-    return;
+  } else {
+    const name = choice === 'reject' ? (extra?.feedback?.trim() ? 'Ask for changes' : 'Reject') : PROMPT_BUTTONS[choice];
+    await dialog.getByRole('button', { name, exact: true }).click();
   }
-  const name = choice === 'reject' ? (extra?.feedback?.trim() ? 'Ask for changes' : 'Reject') : PROMPT_BUTTONS[choice];
-  await dialog.getByRole('button', { name, exact: true }).click();
+  // The next card can replace this one without a frame where no dialog exists.
+  await expect
+    .poll(async () => {
+      if ((await panel.getByRole('dialog').count()) === 0) return 'gone';
+      return (await panel.getByRole('dialog').first().getAttribute('aria-label')) ?? '';
+    })
+    .not.toBe(before);
 }
 
-/** Reload the extension. The temp profile (and its storage) stays. Used by the resume batch. */
-export async function restartServiceWorker(context: BrowserContext): Promise<Worker> {
-  const current = context.serviceWorkers().find((w) => w.url().endsWith('/service-worker.js'));
-  if (!current) throw new Error('No extension service worker is running.');
+/**
+ * Stop the service worker the way Chrome's idle timeout does, so extension pages stay open.
+ * CDP on the panel page is tried first (`ServiceWorker.stopWorker`, then `stopAllWorkers`).
+ * A browser-level CDP session is the second try. `chrome.runtime.reload()` is only the fallback:
+ * it reloads the whole extension and closes the side panel.
+ */
+export async function restartServiceWorker(context: BrowserContext, panel: Page): Promise<{ worker: Worker; via: WorkerStop }> {
+  const previous = extensionWorker(context);
+  if (!previous) throw new Error('No extension service worker is running.');
+  await previous
+    .evaluate(() => {
+      (globalThis as { __e2eGen?: number }).__e2eGen = 1;
+    })
+    .catch(() => undefined);
+
+  const openers = [() => openPageSession(context, panel), () => openBrowserSession(context)];
+  for (const open of openers) {
+    const session = await open().catch(() => null);
+    if (!session) continue;
+    const via = await stopOnSession(session);
+    await session.detach().catch(() => undefined);
+    if (!via) continue;
+    if (await waitUntilStopped(context, previous, 4_000)) {
+      return { worker: await waitForReplacement(context, panel, previous), via };
+    }
+  }
+
   const again = context.waitForEvent('serviceworker', { timeout: 20_000 });
-  await current.evaluate(() => chrome.runtime.reload()).catch(() => undefined);
-  return await again;
+  await previous.evaluate(() => chrome.runtime.reload()).catch(() => undefined);
+  return { worker: await again, via: 'reload' };
+}
+
+interface CdpSessionLike {
+  on(event: string, listener: (payload: unknown) => void): void;
+  off(event: string, listener: (payload: unknown) => void): void;
+  send(method: string, params?: Record<string, unknown>): Promise<unknown>;
+  detach(): Promise<void>;
+}
+
+function extensionWorker(context: BrowserContext): Worker | undefined {
+  return context.serviceWorkers().find((w) => w.url().endsWith('/service-worker.js'));
+}
+
+async function openPageSession(context: BrowserContext, panel: Page): Promise<CdpSessionLike> {
+  return (await context.newCDPSession(panel)) as CdpSessionLike;
+}
+
+async function openBrowserSession(context: BrowserContext): Promise<CdpSessionLike | null> {
+  const browser = context.browser() as { newBrowserCDPSession?: () => Promise<CdpSessionLike> } | null;
+  if (!browser?.newBrowserCDPSession) return null;
+  return browser.newBrowserCDPSession();
+}
+
+async function stopOnSession(session: CdpSessionLike): Promise<Exclude<WorkerStop, 'reload'> | null> {
+  let versionId = '';
+  const onUpdated = (payload: unknown): void => {
+    const versions = (payload as { versions?: unknown }).versions;
+    if (!Array.isArray(versions)) return;
+    for (const raw of versions) {
+      if (!raw || typeof raw !== 'object') continue;
+      const v = raw as { versionId?: unknown; scriptURL?: unknown; runningStatus?: unknown };
+      const script = typeof v.scriptURL === 'string' ? v.scriptURL : '';
+      const id = typeof v.versionId === 'string' ? v.versionId : '';
+      if (!script.includes('service-worker.js') || !id) continue;
+      if (v.runningStatus === 'running' || !versionId) versionId = id;
+    }
+  };
+  session.on('ServiceWorker.workerVersionUpdated', onUpdated);
+  try {
+    await session.send('ServiceWorker.enable');
+    const deadline = Date.now() + 2_000;
+    while (!versionId && Date.now() < deadline) await delay(50);
+    if (versionId) {
+      await session.send('ServiceWorker.stopWorker', { versionId });
+      return 'cdp-stop-worker';
+    }
+    await session.send('ServiceWorker.stopAllWorkers');
+    return 'cdp-stop-all';
+  } catch {
+    try {
+      await session.send('ServiceWorker.stopAllWorkers');
+      return 'cdp-stop-all';
+    } catch {
+      return null;
+    }
+  } finally {
+    session.off('ServiceWorker.workerVersionUpdated', onUpdated);
+  }
+}
+
+async function waitUntilStopped(context: BrowserContext, previous: Worker, timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (!(await workerStillRunning(context, previous))) return true;
+    await delay(100);
+  }
+  return false;
+}
+
+async function workerStillRunning(context: BrowserContext, previous: Worker): Promise<boolean> {
+  if (!context.serviceWorkers().includes(previous)) return false;
+  try {
+    const mark = await previous.evaluate(() => (globalThis as { __e2eGen?: number }).__e2eGen ?? 0);
+    return mark === 1;
+  } catch {
+    return false;
+  }
+}
+
+async function waitForReplacement(context: BrowserContext, panel: Page, previous: Worker): Promise<Worker> {
+  const started = Date.now();
+  let woke = false;
+  while (Date.now() - started < 10_000) {
+    const fresh = context.serviceWorkers().find((w) => w !== previous && w.url().endsWith('/service-worker.js'));
+    if (fresh) return fresh;
+    if (context.serviceWorkers().includes(previous)) {
+      try {
+        const mark = await previous.evaluate(() => (globalThis as { __e2eGen?: number }).__e2eGen ?? 0);
+        if (mark !== 1) return previous;
+      } catch {
+        // The old worker is still going away.
+      }
+    }
+    if (!woke && Date.now() - started > 1_500) {
+      woke = true;
+      await panel.evaluate(() => chrome.runtime.getPlatformInfo()).catch(() => undefined);
+    }
+    await delay(100);
+  }
+  throw new Error('The service worker did not start again after it was stopped.');
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /** The fixture tab Playwright attached, once its URL contains `urlPart`. */
