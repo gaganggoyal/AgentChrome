@@ -59,8 +59,13 @@ export const BUILTIN_FORCE_PROMPT: readonly string[] = [
   'mychart.org',
 ];
 
-/** Hosts whose name says they are a bank or credit union (e.g. examplebank.com, bank.example). */
-const BANK_LABEL_RE = /(^|[.-])(bank|banking|creditunion|onlinebanking|netbanking)([.-]|$)|bank[a-z]*\.|[a-z]+bank\./;
+/**
+ * Hosts whose name says they are a bank or credit union (examplebank.com, bank.example.com).
+ * The `bank…` alternative is anchored to a label boundary so the "bank" inside embankment.com
+ * does not match (spec 12.4). bankrate.com still matches.
+ */
+const BANK_LABEL_RE =
+  /(^|[.-])(bank|banking|creditunion|onlinebanking|netbanking)([.-]|$)|(^|[.-])bank[a-z]*\.|[a-z]+bank\./;
 
 export function inList(host: string, list: readonly string[]): boolean {
   return list.some((d) => hostMatches(host, d));

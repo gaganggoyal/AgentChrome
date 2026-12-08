@@ -20,7 +20,8 @@ const RULES: Rule[] = [
   },
   {
     reason: 'deletes data or closes an account',
-    re: /\b(delete|erase|permanently|deactivate|close (my |your )?account|cancel (my |your )?(subscription|order|account|membership|plan)|empty trash|löschen|supprimer|eliminar|borrar)\b/i,
+    // "permanently" alone is not a deletion; "delete permanently" still matches through delete.
+    re: /\b(delete|erase|deactivate|close (my |your )?account|cancel (my |your )?(subscription|order|account|membership|plan)|empty trash|löschen|supprimer|eliminar|borrar)\b/i,
   },
   {
     reason: 'changes account or security settings',
@@ -40,8 +41,41 @@ const RULES: Rule[] = [
   },
 ];
 
+/**
+ * Single words from spec 12.6. Tested only after navigation phrases are removed, so "Sign in"
+ * and "Order history" do not ask. The phrase rules above still see the original label, so
+ * "Sign in and place order" asks because of "place order".
+ */
+const BARE_RULES: Rule[] = [
+  { reason: 'makes a purchase or payment', re: /\border\b/i },
+  { reason: 'deletes data or closes an account', re: /\bremove\b/i },
+  { reason: 'cancels a subscription', re: /\bunsubscribe\b/i },
+  { reason: 'accepts terms or signs an agreement', re: /\b(?:accept|agree|sign)\b/i },
+];
+
+/**
+ * View and account-navigation phrases. Stripped before the bare-word rules only (spec 12.6).
+ * A fresh RegExp per call: a shared /g pattern would keep lastIndex.
+ */
+const NAV_PHRASE =
+  String.raw`\b(?:sign[-\s](?:in|up|on|out)|order (?:history|status|details|tracking)|track(?: (?:my|your|an|the))? order|sort order|order by|remove all filters|remove filters?|accept all|accept and close|accept & close)\b`;
+
+function stripNavPhrases(text: string): string {
+  return text.replace(new RegExp(NAV_PHRASE, 'gi'), ' ').replace(/\s+/g, ' ').trim();
+}
+
 /** Cookie banners say "accept" all day; never ask for those. */
 const COOKIE_RE = /\bcookies?\b|\bconsent preferences\b/i;
+
+/** Phrase rules on the full label, then bare words on the label with navigation phrases removed. */
+function labelVerdict(text: string): string | null {
+  const label = text.replace(/\s+/g, ' ').trim();
+  if (!label || COOKIE_RE.test(label)) return null;
+  for (const rule of RULES) if (rule.re.test(label)) return rule.reason;
+  const stripped = stripNavPhrases(label);
+  for (const rule of BARE_RULES) if (rule.re.test(stripped)) return rule.reason;
+  return null;
+}
 
 export interface ConsequentialVerdict {
   reason: string;
@@ -52,9 +86,8 @@ export interface ConsequentialVerdict {
 export function consequentialClick(el: ElementSummary | null): ConsequentialVerdict | null {
   if (!el) return null;
   const label = (el.actionText || el.name || '').replace(/\s+/g, ' ').trim().slice(0, 120);
-  if (label && !COOKIE_RE.test(label)) {
-    for (const rule of RULES) if (rule.re.test(label)) return { reason: rule.reason, label };
-  }
+  const reason = labelVerdict(label);
+  if (reason) return { reason, label };
   const isSubmit = el.inputType === 'submit' || el.inputType === 'image' || (el.role === 'button' && !!el.form);
   if (isSubmit && el.form && (el.form.hasPayment || el.form.hasPassword || el.form.fieldCount > 3)) {
     return { reason: formReason(el.form), label: label || 'Submit' };
@@ -77,8 +110,9 @@ export function consequentialEnter(focused: ElementSummary | null): Consequentia
   if (focused.form.hasPayment || focused.form.hasPassword || focused.form.fieldCount > 3) {
     return { reason: formReason(focused.form), label: 'Enter' };
   }
-  if (focused.actionText && !COOKIE_RE.test(focused.actionText)) {
-    for (const rule of RULES) if (rule.re.test(focused.actionText)) return { reason: rule.reason, label: 'Enter' };
+  if (focused.actionText) {
+    const reason = labelVerdict(focused.actionText);
+    if (reason) return { reason, label: 'Enter' };
   }
   return null;
 }

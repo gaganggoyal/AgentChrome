@@ -4,11 +4,12 @@
 import { escapeInvisible, boundedUrl, oneLine, quote, truncateText } from '../shared/text';
 import { CancelledError, ToolError, errorMessage, isAbortError, sleep } from '../shared/errors';
 import { hostOf, isControllableUrl, normalizeHost, uncontrollableLabel } from '../shared/urls';
-import { checkNavigationUrl, looksLikeExfiltration } from '../safety/url-policy';
+import { checkNavigationUrl, embeddedReadText, looksLikeExfiltration } from '../safety/url-policy';
 import { consequentialClick, consequentialEnter } from '../safety/consequential';
+import { ReadTextLog } from '../safety/read-text-log';
 import { injectionReminder, scanForInjection, wrapUntrusted, type InjectionFinding } from '../safety/injection-guard';
 import { CoordinateError, frameFor, modelPointToCss, modelRegionToCss } from './geometry';
-import { chordInsertsText, chordIsEnter, parseKeySequence, parseModifiers } from './keys';
+import { chordInsertsText, chordIsEnter, parseKeySequence, parseModifiers, type KeyChord } from './keys';
 import {
   ACK,
   TOOL_KIND,
@@ -90,6 +91,8 @@ export class ToolExecutor {
   private readonly frames = new Map<number, ScreenshotFrame>();
   /** Host of each tab when the model last observed it (spec 12.5 step 5). */
   private readonly observedHost = new Map<number, string>();
+  /** Page text the model has read, per host (spec 13.5). */
+  private readonly reads = new ReadTextLog();
   private readonly budget: ImageBudget;
 
   constructor(private readonly deps: ExecutorDeps) {
@@ -344,7 +347,17 @@ export class ToolExecutor {
     if (!policy.ok) throw new ToolError(policy.message);
     if (policy.host) {
       await this.requireSite('navigate', policy.host, policy.url, 'navigate', signal);
-      if (looksLikeExfiltration(policy.url)) {
+      // One prompt when either rule fires. Embedded text wins the wording; length-only keeps its own (spec 13.5).
+      const embedded = embeddedReadText(policy.url, this.reads.snapshot());
+      if (embedded) {
+        // Too many data-like tokens to search: still one prompt, with no single source host (spec 13.5).
+        const summary =
+          'many' in embedded
+            ? `Open a URL on ${policy.host} that carries many data-like values`
+            : `Open a URL on ${policy.host} that contains text read from ${embedded.sourceHost}`;
+        const detail = 'many' in embedded ? escapeInvisible(truncateText(policy.url, 1500)) : exfilDetail(policy.url, embedded.text);
+        await this.requireAction('navigate', policy.host, policy.url, 'exfiltration', summary, signal, detail);
+      } else if (looksLikeExfiltration(policy.url)) {
         await this.requireAction(
           'navigate',
           policy.host,
@@ -398,6 +411,8 @@ export class ToolExecutor {
       ...extra,
     });
     const untrusted = (raw: string, url: string): CallOutcome => {
+      // The raw argument is what the model reads; the wrapper around it is not page text (spec 13.5).
+      this.reads.record(host, raw);
       this.observedHost.set(tabId, host);
       return {
         isError: false,
@@ -429,12 +444,7 @@ export class ToolExecutor {
         const ci = input as Inputs['click'];
         const modifiers = parseModifiers(ci.modifiers);
         const target = await this.targetPoint(tabId, ci);
-        if (name === 'left_click' || name === 'double_click' || name === 'triple_click') {
-          const verdict = consequentialClick(target.element);
-          if (verdict) {
-            await this.requireAction(name, host, tab.url, 'consequential', `Click ${quote(verdict.label)} — this ${verdict.reason}`, signal);
-          }
-        }
+        await this.confirmConsequentialClick(name, target.element, host, tab.url, signal);
         const button: MouseButton = name === 'right_click' ? 'right' : name === 'middle_click' ? 'middle' : 'left';
         const count = name === 'double_click' ? 2 : name === 'triple_click' ? 3 : 1;
         await driver.click(tabId, target.point, { button, count, modifiers });
@@ -452,6 +462,9 @@ export class ToolExecutor {
         const space = this.deps.caps.coordinateSpace;
         const from = modelPointToCss({ x: d.start_x, y: d.start_y }, frame, space);
         const to = modelPointToCss({ x: d.x, y: d.y }, frame, space);
+        // Dropping can activate the control under the end point, not the start (spec 12.6).
+        const under = await page.elementAt(tabId, to).catch(() => null);
+        await this.confirmConsequentialClick(name, under, host, tab.url, signal);
         await driver.drag(tabId, from, to);
         return done('Dragged.');
       }
@@ -461,8 +474,12 @@ export class ToolExecutor {
         const p = input as Inputs['point'];
         const css = modelPointToCss({ x: p.x, y: p.y }, await this.frameOf(tabId), this.deps.caps.coordinateSpace);
         if (name === 'left_mouse_down') await driver.mouseDown(tabId, css);
-        else if (name === 'left_mouse_up') await driver.mouseUp(tabId, css);
-        else await driver.mouseMove(tabId, css);
+        else if (name === 'left_mouse_up') {
+          // Releasing finishes the click on whatever is under the pointer (spec 12.6).
+          const under = await page.elementAt(tabId, css).catch(() => null);
+          await this.confirmConsequentialClick(name, under, host, tab.url, signal);
+          await driver.mouseUp(tabId, css);
+        } else await driver.mouseMove(tabId, css);
         return done(ACK[name]!);
       }
       case 'scroll': {
@@ -487,7 +504,11 @@ export class ToolExecutor {
         const { text: value } = input as Inputs['type'];
         const focused = await page.focusedElement(tabId).catch(() => null);
         this.refuseSensitive(focused);
-        if (value.includes('\n')) await this.confirmEnter(name, focused, host, tab.url, signal);
+        // A newline, or a space on a button, activates the focused control the way those keys do (spec 12.6).
+        const activates =
+          !!focused && isActivationControl(focused) && (value.includes('\n') || (value.includes(' ') && isButtonControl(focused)));
+        if (activates) await this.confirmConsequentialClick(name, focused, host, tab.url, signal);
+        else if (value.includes('\n')) await this.confirmEnter(name, focused, host, tab.url, signal);
         await driver.typeText(tabId, value);
         const settle = value.includes('\n') ? await driver.settleAfterAction(tabId, tab.url) : null;
         return done('Typed.' + (settle ? navNote(settle) : ''));
@@ -496,15 +517,28 @@ export class ToolExecutor {
         const k = input as Inputs['key'];
         const chords = parseKeySequence(k.text);
         const focused = await page.focusedElement(tabId).catch(() => null);
+        // Before any key is pressed: Tab or an arrow moves focus, so the later Enter is not on `focused`.
+        if (activationAfterFocusMove(chords, focused)) {
+          throw new ToolError(
+            'Error: Enter or Space after Tab or an arrow key can activate a different control. Send them as separate key calls.',
+          );
+        }
         if (chords.some(chordInsertsText)) this.refuseSensitive(focused);
-        if (chords.some(chordIsEnter)) await this.confirmEnter(name, focused, host, tab.url, signal);
+        // Enter, or Space on a button, activates that control. A text field stays on consequentialEnter:
+        // its label ("Order number") would otherwise ask on every Enter (spec 12.6).
+        if (keyboardActivates(focused, chords)) await this.confirmConsequentialClick(name, focused, host, tab.url, signal);
+        else if (chords.some(chordIsEnter)) await this.confirmEnter(name, focused, host, tab.url, signal);
         await driver.pressKeys(tabId, k.text, k.repeat);
         const settle = await driver.settleAfterAction(tabId, tab.url);
         return done(`Pressed ${oneLine(k.text, 200)}${k.repeat > 1 ? ` ${k.repeat} times` : ''}.` + navNote(settle));
       }
       case 'hold_key': {
         const h = input as Inputs['hold_key'];
-        parseKeySequence(h.text); // validates names
+        const chords = parseKeySequence(h.text);
+        const focused = await page.focusedElement(tabId).catch(() => null);
+        // Holding Enter or Space activates the focused control, same as key (spec 12.6).
+        if (keyboardActivates(focused, chords)) await this.confirmConsequentialClick(name, focused, host, tab.url, signal);
+        else if (chords.some(chordIsEnter)) await this.confirmEnter(name, focused, host, tab.url, signal);
         await driver.holdKeys(tabId, h.text, h.duration * 1000, signal);
         return done(`Held ${oneLine(h.text, 100)} for ${fmtNum(h.duration)}s.`);
       }
@@ -543,6 +577,8 @@ export class ToolExecutor {
         );
         const out = await driver.evaluate(tabId, code);
         const raw = truncateText(out, 10_000);
+        // What the model is shown, before the wrapper. Same log as the read tools (spec 13.5).
+        this.reads.record(host, raw);
         return { isError: false, content: [text(wrapUntrusted(raw, tab.url))], findings: scanForInjection(raw), tabId, changedPage: true };
       }
       case 'read_console':
@@ -599,6 +635,18 @@ export class ToolExecutor {
     if (el?.sensitive) {
       throw new ToolError(`Error: This field holds sensitive information (${el.sensitive}). Ask the user to enter it themselves.`);
     }
+  }
+
+  private async confirmConsequentialClick(
+    tool: string,
+    el: ElementSummary | null,
+    host: string,
+    url: string,
+    signal: AbortSignal,
+  ): Promise<void> {
+    const verdict = consequentialClick(el);
+    if (!verdict) return;
+    await this.requireAction(tool, host, url, 'consequential', `Click ${quote(verdict.label)} — this ${verdict.reason}`, signal);
   }
 
   private async confirmEnter(
@@ -733,6 +781,60 @@ export class ToolExecutor {
 
 // -----------------------------------------------------------------------------------------------
 // Helpers
+
+/** Enter activates a button, link or menu item; Space activates a button (spec 12.6). */
+function keyboardActivates(el: ElementSummary | null, chords: readonly KeyChord[]): boolean {
+  if (!el || !isActivationControl(el)) return false;
+  return chords.some((c) => chordIsEnter(c) || (isButtonControl(el) && chordIsSpace(c)));
+}
+
+/**
+ * True when Enter or Space comes after a key that moves focus, in the same call (spec 12.6).
+ * Shift+Tab is still Tab. Arrow then Enter inside a text field is autocomplete: the caret stays put.
+ */
+function activationAfterFocusMove(chords: readonly KeyChord[], focused: ElementSummary | null): boolean {
+  const staysInField = focused !== null && isTextField(focused);
+  let movedByTab = false;
+  let movedByArrow = false;
+  for (const c of chords) {
+    const activates = chordIsEnter(c) || chordIsSpace(c);
+    if (activates && movedByTab) return true;
+    if (activates && movedByArrow && !staysInField) return true;
+    if (c.key.key === 'Tab') movedByTab = true;
+    else if (isArrowKey(c)) movedByArrow = true;
+  }
+  return false;
+}
+
+function isArrowKey(c: KeyChord): boolean {
+  return c.key.key === 'ArrowUp' || c.key.key === 'ArrowDown' || c.key.key === 'ArrowLeft' || c.key.key === 'ArrowRight';
+}
+
+/** A field whose caret stays put when an arrow key is pressed (spec 12.6). */
+function isTextField(el: ElementSummary): boolean {
+  if (el.tag === 'textarea') return true;
+  if (el.role === 'textbox' || el.role === 'searchbox' || el.role === 'combobox') return true;
+  return el.inputType !== undefined && TEXT_LIKE_INPUT.has(el.inputType);
+}
+
+const TEXT_LIKE_INPUT = new Set(['', 'text', 'email', 'search', 'tel', 'url', 'password']);
+
+function isActivationControl(el: ElementSummary): boolean {
+  return isButtonControl(el) || el.role === 'link' || el.role === 'menuitem';
+}
+
+function isButtonControl(el: ElementSummary): boolean {
+  return el.role === 'button' || el.inputType === 'submit' || el.inputType === 'button' || el.inputType === 'image';
+}
+
+function chordIsSpace(c: KeyChord): boolean {
+  return c.key.key === ' ' && !c.modifiers.some((m) => m === 'alt' || m === 'meta');
+}
+
+/** Both the address and the carried text, each escaped and cut like the length-only detail (spec 13.5). */
+function exfilDetail(url: string, matched: string): string {
+  return `${escapeInvisible(truncateText(url, 1500))}\n${escapeInvisible(truncateText(matched, 1500))}`;
+}
 
 function navLine(url: string, title: string, status?: number): string {
   let line = `Navigated to ${boundedUrl(url)}`;
