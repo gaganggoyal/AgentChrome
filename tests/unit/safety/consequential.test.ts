@@ -114,9 +114,18 @@ describe('consequentialClick phrase rules', () => {
     expect(consequentialClick(button(label))).toEqual({ reason, label });
   });
 
-  it.todo(
-    'überweisen asks because it moves money - the phrase rule does not match Überweisen because JavaScript \\b does not treat ü as a word character',
-  );
+  it.each(['Überweisen', 'Jetzt überweisen'])('%s asks because it moves money', (label) => {
+    expect(consequentialClick(button(label))).toEqual({ reason: 'moves money', label });
+  });
+
+  it('does not match a listed word glued to an accented letter', () => {
+    expect(consequentialClick(button('kaufen'))).toEqual({
+      reason: 'makes a purchase or payment',
+      label: 'kaufen',
+    });
+    expect(consequentialClick(button('äkaufen'))).toBeNull();
+    expect(consequentialClick(button('kaufenä'))).toBeNull();
+  });
 });
 
 describe('consequentialClick form submit', () => {

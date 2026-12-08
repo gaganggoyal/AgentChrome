@@ -27,3 +27,4 @@ Every deviation from the spec, and every choice the spec left open. Newest last.
 | 21 | 2026-12-08 | URL policy trims leading and trailing whitespace (as the address bar does) and refuses any whitespace or control character left inside. | The scheme is read from the parsed URL, which is what the spec's warning about `trim()` protects. |
 | 22 | 2026-12-08 | The "page moved" error also names the host the model last observed. | Naming the host the model last saw helps it recover. |
 | 23 | 2026-12-08 | `xhigh` is sent only to models with the `xhighEffort` capability (grok-4.6 and grok-4.7 by default); others get `high`. | Spec 8.2 adds `xhigh` on grok-4.6 and newer. A model that does not list the capability would be sent an effort it may reject. |
+| 24 | 2026-12-08 | The injection reminder adds `Detected: <pattern names>.` after the spec's sentence. | This tells the model which text looked like an injection. The spec's sentence is unchanged. |

@@ -9,35 +9,55 @@ interface Rule {
   re: RegExp;
 }
 
+/**
+ * Spec 12.6 word boundary. JavaScript's `\b` only treats ASCII [A-Za-z0-9_] as word characters,
+ * so `\büberweisen\b` never matches (there is no boundary before `ü`) and a listed word glued to
+ * an accented letter matches inside a longer word. A match may not touch a Unicode letter, digit
+ * or `_` on either side.
+ */
+function bounded(alternation: string, flags = 'i'): RegExp {
+  return new RegExp(`(?<![\\p{L}\\p{N}_])(?:${alternation})(?![\\p{L}\\p{N}_])`, `${flags}u`);
+}
+
 const RULES: Rule[] = [
   {
     reason: 'makes a purchase or payment',
-    re: /\b(buy( now| it now)?|purchase|place (your |my )?order|order now|complete (your |my )?(order|purchase)|check ?out|pay( now| \$?\d)?|confirm (and pay|payment|purchase|order)|proceed to (checkout|payment)|submit (payment|order)|subscribe|donate|start (my |your )?(free )?trial|upgrade (now|plan)|kaufen|zahlungspflichtig bestellen|jetzt bestellen|acheter|commander|payer|comprar|pagar|realizar pedido)\b/i,
+    re: bounded(
+      String.raw`buy( now| it now)?|purchase|place (your |my )?order|order now|complete (your |my )?(order|purchase)|check ?out|pay( now| \$?\d)?|confirm (and pay|payment|purchase|order)|proceed to (checkout|payment)|submit (payment|order)|subscribe|donate|start (my |your )?(free )?trial|upgrade (now|plan)|kaufen|zahlungspflichtig bestellen|jetzt bestellen|acheter|commander|payer|comprar|pagar|realizar pedido`,
+    ),
   },
   {
     reason: 'sends a message or publishes content',
-    re: /\b(send( message| email| now| invite| invitation)?|post( comment| reply)?|publish|reply|tweet|share now|submit (review|comment|post|application)|envoyer|senden|enviar)\b/i,
+    re: bounded(
+      'send( message| email| now| invite| invitation)?|post( comment| reply)?|publish|reply|tweet|share now|submit (review|comment|post|application)|envoyer|senden|enviar',
+    ),
   },
   {
     reason: 'deletes data or closes an account',
     // "permanently" alone is not a deletion; "delete permanently" still matches through delete.
-    re: /\b(delete|erase|deactivate|close (my |your )?account|cancel (my |your )?(subscription|order|account|membership|plan)|empty trash|löschen|supprimer|eliminar|borrar)\b/i,
+    re: bounded(
+      'delete|erase|deactivate|close (my |your )?account|cancel (my |your )?(subscription|order|account|membership|plan)|empty trash|löschen|supprimer|eliminar|borrar',
+    ),
   },
   {
     reason: 'changes account or security settings',
-    re: /\b(change (my |your )?(password|email|phone|address)|update (my |your )?(password|email)|reset password|enable two|disable two|turn off two|add (a )?(new )?(payment|card)|link (bank|account))\b/i,
+    re: bounded(
+      'change (my |your )?(password|email|phone|address)|update (my |your )?(password|email)|reset password|enable two|disable two|turn off two|add (a )?(new )?(payment|card)|link (bank|account)',
+    ),
   },
   {
     reason: 'moves money',
-    re: /\b(transfer|withdraw|send money|confirm transfer|wire|überweisen|virement|transferir)\b/i,
+    re: bounded('transfer|withdraw|send money|confirm transfer|wire|überweisen|virement|transferir'),
   },
   {
     reason: 'accepts terms or signs an agreement',
-    re: /\b(i agree|agree (to|and)|accept (the )?(terms|agreement|conditions|contract|offer|invitation)|accept and (continue|sign)|sign (and submit|contract|agreement|document)|e-?sign)\b/i,
+    re: bounded(
+      'i agree|agree (to|and)|accept (the )?(terms|agreement|conditions|contract|offer|invitation)|accept and (continue|sign)|sign (and submit|contract|agreement|document)|e-?sign',
+    ),
   },
   {
     reason: 'makes a booking or reservation',
-    re: /\b(book( now| it| this)?|reserve( now)?|confirm (booking|reservation|appointment)|schedule (appointment|now))\b/i,
+    re: bounded('book( now| it| this)?|reserve( now)?|confirm (booking|reservation|appointment)|schedule (appointment|now)'),
   },
 ];
 
@@ -47,10 +67,10 @@ const RULES: Rule[] = [
  * "Sign in and place order" asks because of "place order".
  */
 const BARE_RULES: Rule[] = [
-  { reason: 'makes a purchase or payment', re: /\border\b/i },
-  { reason: 'deletes data or closes an account', re: /\bremove\b/i },
-  { reason: 'cancels a subscription', re: /\bunsubscribe\b/i },
-  { reason: 'accepts terms or signs an agreement', re: /\b(?:accept|agree|sign)\b/i },
+  { reason: 'makes a purchase or payment', re: bounded('order') },
+  { reason: 'deletes data or closes an account', re: bounded('remove') },
+  { reason: 'cancels a subscription', re: bounded('unsubscribe') },
+  { reason: 'accepts terms or signs an agreement', re: bounded('accept|agree|sign') },
 ];
 
 /**
@@ -58,14 +78,14 @@ const BARE_RULES: Rule[] = [
  * A fresh RegExp per call: a shared /g pattern would keep lastIndex.
  */
 const NAV_PHRASE =
-  String.raw`\b(?:sign[-\s](?:in|up|on|out)|order (?:history|status|details|tracking)|track(?: (?:my|your|an|the))? order|sort order|order by|remove all filters|remove filters?|accept all|accept and close|accept & close)\b`;
+  String.raw`sign[-\s](?:in|up|on|out)|order (?:history|status|details|tracking)|track(?: (?:my|your|an|the))? order|sort order|order by|remove all filters|remove filters?|accept all|accept and close|accept & close`;
 
 function stripNavPhrases(text: string): string {
-  return text.replace(new RegExp(NAV_PHRASE, 'gi'), ' ').replace(/\s+/g, ' ').trim();
+  return text.replace(bounded(NAV_PHRASE, 'gi'), ' ').replace(/\s+/g, ' ').trim();
 }
 
 /** Cookie banners say "accept" all day; never ask for those. */
-const COOKIE_RE = /\bcookies?\b|\bconsent preferences\b/i;
+const COOKIE_RE = bounded(String.raw`cookies?|consent preferences`);
 
 /** Phrase rules on the full label, then bare words on the label with navigation phrases removed. */
 function labelVerdict(text: string): string | null {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AgentLoop, LOOP_REMINDER, type AgentLoopDeps } from '../../../src/core/agent-loop';
+import { AgentLoop, CUTOFF_REMINDER, LOOP_REMINDER, type AgentLoopDeps } from '../../../src/core/agent-loop';
 import type { ProviderClient, UiBridge } from '../../../src/core/interfaces';
 import type { ToolExecutor, TurnOutput } from '../../../src/core/tool-executor';
 import type { Message, ModelRequest, ModelStreamEvent, ProviderErrorKind, ReasoningEffort, ToolCallBlock } from '../../../src/core/types';
@@ -251,9 +251,9 @@ describe('agent loop limits', () => {
     expect(outcome).toEqual({ status: 'done', stopReason: 'max_tokens' });
   });
 
-  it.todo(
-    'a reply cut off at max_tokens is nudged with "Your last reply was cut off. Continue." - the code appends "<system_reminder>Your last reply was cut off by the output limit. Continue from where you stopped.</system_reminder>"',
-  );
+  it('stores the cut-off nudge as the spec reminder', () => {
+    expect(CUTOFF_REMINDER).toBe('<system_reminder>Your last reply was cut off. Continue.</system_reminder>');
+  });
 
   it.each(['auth', 'permission', 'invalid_request'] as const)('ends on the first %s error', async (kind: ProviderErrorKind) => {
     let calls = 0;

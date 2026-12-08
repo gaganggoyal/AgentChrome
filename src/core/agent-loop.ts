@@ -49,8 +49,8 @@ export type RunOutcome =
   | { status: 'max_steps' }
   | { status: 'error'; error: ProviderErrorInfo };
 
-export const CUTOFF_REMINDER =
-  '<system_reminder>Your last reply was cut off by the output limit. Continue from where you stopped.</system_reminder>';
+// Spec 9.2 step 4, in the spec 4 `<system_reminder>` wrapper used for every reminder.
+export const CUTOFF_REMINDER = '<system_reminder>Your last reply was cut off. Continue.</system_reminder>';
 export const LOOP_REMINDER =
   '<system_reminder>You have repeated the same action several times with the same result. It is not working: try a different approach, or use ask_user.</system_reminder>';
 

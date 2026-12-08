@@ -62,13 +62,20 @@ describe('model coordinates', () => {
     expect(() => modelPointToCss({ x: Number.NaN, y: 0 }, frame, 'pixels')).toThrow(/x and y must be numbers/);
   });
 
-  it.todo(
-    'a pixel point at the far corner of the screenshot maps to (cssWidth, cssHeight) - modelPointToCss clamps it to (cssWidth - 1, cssHeight - 1), so (200, 150) on a 400x300 frame at scale 0.5 returns (399, 299)',
-  );
+  it('maps a pixel point at the far corner to the last CSS pixel', () => {
+    // The last CSS pixel inside a viewport is cssWidth - 1, cssHeight - 1 (spec: clamp to the viewport).
+    expect(modelPointToCss({ x: frame.imageWidth, y: frame.imageHeight }, frame, 'pixels')).toEqual({
+      x: frame.cssWidth - 1,
+      y: frame.cssHeight - 1,
+    });
+  });
 
-  it.todo(
-    'a normalized point (1000, 1000) maps to (cssWidth, cssHeight) - modelPointToCss clamps it to (cssWidth - 1, cssHeight - 1), so on a 400x300 frame it returns (399, 299)',
-  );
+  it('maps normalized (1000, 1000) to the last CSS pixel', () => {
+    expect(modelPointToCss({ x: 1000, y: 1000 }, frame, 'normalized_1000')).toEqual({
+      x: frame.cssWidth - 1,
+      y: frame.cssHeight - 1,
+    });
+  });
 
   it('maps a region in either space', () => {
     expect(modelRegionToCss([10, 20, 110, 70], frame, 'pixels')).toEqual({ x: 20, y: 40, width: 200, height: 100 });
