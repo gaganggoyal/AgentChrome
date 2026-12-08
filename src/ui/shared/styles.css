@@ -1,0 +1,87 @@
+@import 'tailwindcss';
+
+:root {
+  color-scheme: light dark;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  @apply bg-white text-sm text-zinc-900 antialiased dark:bg-zinc-900 dark:text-zinc-100;
+}
+
+/* Assistant Markdown (no typography plugin: a few rules are enough). */
+.md > * + * {
+  margin-top: 0.5rem;
+}
+.md ul {
+  list-style: disc;
+  padding-left: 1.25rem;
+}
+.md ol {
+  list-style: decimal;
+  padding-left: 1.25rem;
+}
+.md li + li {
+  margin-top: 0.125rem;
+}
+.md h1,
+.md h2,
+.md h3,
+.md h4 {
+  font-weight: 600;
+}
+.md h1 {
+  font-size: 1.15em;
+}
+.md h2 {
+  font-size: 1.08em;
+}
+.md a {
+  @apply text-violet-700 underline dark:text-violet-300;
+}
+.md code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85em;
+  padding: 0.1em 0.3em;
+  border-radius: 4px;
+  @apply bg-zinc-100 dark:bg-zinc-800;
+}
+.md pre {
+  overflow-x: auto;
+  padding: 0.5rem 0.625rem;
+  border-radius: 6px;
+  @apply bg-zinc-100 dark:bg-zinc-800;
+}
+.md pre code {
+  background: none;
+  padding: 0;
+}
+.md blockquote {
+  padding-left: 0.625rem;
+  @apply border-l-2 border-zinc-300 text-zinc-600 dark:border-zinc-600 dark:text-zinc-400;
+}
+.md table {
+  border-collapse: collapse;
+  display: block;
+  overflow-x: auto;
+}
+.md th,
+.md td {
+  padding: 2px 6px;
+  @apply border border-zinc-300 dark:border-zinc-700;
+}
+.md hr {
+  @apply border-zinc-200 dark:border-zinc-700;
+}
