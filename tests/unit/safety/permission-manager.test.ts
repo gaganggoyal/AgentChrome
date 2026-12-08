@@ -173,11 +173,18 @@ describe('PermissionManager: actions', () => {
   it('escapes invisible characters in what the approver reads', async () => {
     const { pm, asked } = setup({ answers: [{ kind: 'action', allowed: true }] });
     await pm.check(
-      { kind: 'action', tool: 'navigate', host: 'a.example', url: 'https://a.example/‮gnp.exe', reason: 'exfiltration', summary: 'Open​this' },
+      {
+        kind: 'action',
+        tool: 'navigate',
+        host: 'a.example',
+        url: 'https://a.example/\u202Egnp.exe',
+        reason: 'exfiltration',
+        summary: 'Open\u200Bthis',
+      },
       signal(),
     );
     const spec = asked[0] as Extract<PromptSpec, { kind: 'action' }>;
-    expect(spec.url).not.toMatch(/[‮​]/);
-    expect(spec.summary).not.toMatch(/[‮​]/);
+    expect(spec.url).not.toMatch(/[\u202E\u200B]/);
+    expect(spec.summary).not.toMatch(/[\u202E\u200B]/);
   });
 });

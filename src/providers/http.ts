@@ -13,8 +13,13 @@ export interface PostOptions {
 }
 
 const DEFAULT_ATTEMPTS = 4;
-const DEFAULT_HEADERS_TIMEOUT = 90_000;
+const DEFAULT_HEADERS_TIMEOUT = 60_000;
 const MAX_RETRY_WAIT = 60_000;
+
+/** Statuses retried before the stream starts (spec 8.1): 408, 409, 429, 529 and 500–599. */
+function retryableHttpStatus(status: number): boolean {
+  return status === 408 || status === 409 || status === 429 || status === 529 || (status >= 500 && status <= 599);
+}
 
 export async function postJson(
   url: string,
@@ -55,9 +60,10 @@ export async function postJson(
     const text = await res.text().catch(() => '');
     const info = errorFromResponse(res.status, text, res.headers, opts.secrets ?? []);
     const shouldRetry = res.headers.get('x-should-retry');
+    // A 429 for exhausted quota or billing is a permission error: retrying cannot succeed.
+    const quotaExhausted = res.status === 429 && info.kind === 'permission';
     const retryable =
-      shouldRetry === 'true' ||
-      (shouldRetry !== 'false' && (info.kind === 'rate_limit' || info.kind === 'overloaded' || info.kind === 'server'));
+      shouldRetry === 'true' || (shouldRetry !== 'false' && !quotaExhausted && retryableHttpStatus(res.status));
     const wait = info.retryAfterMs ?? backoff(attempt);
     if (retryable && attempt < maxAttempts && wait <= MAX_RETRY_WAIT) {
       await sleep(wait, signal);

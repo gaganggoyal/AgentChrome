@@ -7,6 +7,7 @@ import type { Block, Message, TextBlock, ToolDef, ToolResultContent } from './ty
 
 export const PRUNED_NOTE = '[Screenshot removed to save context]';
 const OLD_TEXT_LIMIT = 2_000;
+const OLD_TEXT_SUFFIX = '\n[Older output truncated]';
 
 export interface CompactionSettings {
   keepImages: number;
@@ -58,8 +59,11 @@ export function truncateOldText(messages: Message[], recentResultMessages = 2): 
       if (b.type !== 'tool_result') continue;
       b.content = b.content.map((c) => {
         if (c.type === 'text' && c.text.length > OLD_TEXT_LIMIT) {
+          const text = `${c.text.slice(0, OLD_TEXT_LIMIT)}${OLD_TEXT_SUFFIX}`;
+          // The stored form is still over the limit, so a second cut would report a change on every step (spec 14).
+          if (text === c.text) return c;
           changed = true;
-          return { type: 'text', text: `${c.text.slice(0, OLD_TEXT_LIMIT)}\n[Older output truncated]` };
+          return { type: 'text', text };
         }
         return c;
       });

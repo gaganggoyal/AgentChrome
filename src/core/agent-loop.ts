@@ -55,7 +55,7 @@ export const LOOP_REMINDER =
 
 const MAX_STREAM_RETRIES = 2;
 const LOOP_WARN_AT = 3;
-const LOOP_STOP_AT = 6;
+const LOOP_STOP_AT = 5;
 
 export class AgentLoop {
   private readonly compactor: Compactor;
@@ -199,9 +199,12 @@ export class AgentLoop {
     this.deps.ui.emit({ type: 'usage', usage: { ...this.usage } });
   }
 
-  /** Same act-tool call with the same result, turn after turn → warn, then stop (spec 9.4). */
+  /** Same act or navigate call with the same result, turn after turn → warn, then stop (spec 9.4). */
   private trackRepeats(calls: ToolCallBlock[], results: ToolResultBlock[]): 'ok' | 'warn' | 'stop' {
-    const acts = calls.filter((c) => isToolName(c.name) && TOOL_KIND[c.name] === 'act');
+    // observe, tabs and meta are excluded: their text result does not reflect what changed (two screenshots have the same text and different images), so they would trip the detector falsely.
+    const acts = calls.filter(
+      (c) => isToolName(c.name) && (TOOL_KIND[c.name] === 'act' || TOOL_KIND[c.name] === 'navigate'),
+    );
     if (acts.length === 0) return 'ok';
     const sig = acts
       .map((c) => {

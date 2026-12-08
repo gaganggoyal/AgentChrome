@@ -27,4 +27,15 @@ export default tseslint.config(
       'no-restricted-globals': ['error', { name: 'chrome', message: 'core/ and providers/ must not use chrome.* (inject it).' }],
     },
   },
+  {
+    // Node scripts. Globals are inlined: the `globals` package is not a direct dependency.
+    files: ['scripts/**/*.mjs'],
+    languageOptions: {
+      globals: {
+        process: 'readonly',
+        console: 'readonly',
+        Buffer: 'readonly',
+      },
+    },
+  },
 );

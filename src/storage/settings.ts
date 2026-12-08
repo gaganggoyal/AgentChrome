@@ -66,7 +66,7 @@ export const SettingsSchema = z.object({
     .prefault({}),
   advanced: z
     .object({
-      maxSteps: z.number().int().min(5).max(500).catch(50).default(50),
+      maxSteps: z.number().int().min(5).max(500).catch(60).default(60),
       autoScreenshot: z.boolean().catch(true).default(true),
       keepImages: z.number().int().min(1).max(10).catch(3).default(3),
       maxOutputTokens: z.number().int().min(1024).max(128_000).catch(16_000).default(16_000),

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { kindForStatus, postJson, redactSecrets, retryAfterMs } from '../../../src/providers/http';
 import { adapterConfig, checkEndpoint, createProvider, parseModelList } from '../../../src/providers/index';
 import { resolveCaps } from '../../../src/providers/registry';
-import { ProviderError } from '../../../src/shared/errors';
+import type { ProviderError } from '../../../src/shared/errors';
 import { jsonResponse, mockFetch, signal } from '../helpers';
 
 describe('postJson', () => {
@@ -23,9 +23,37 @@ describe('postJson', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('retries a 408 after retry-after-ms and then succeeds', async () => {
+    const calls = mockFetch(
+      jsonResponse(408, { error: { message: 'timeout' } }, { 'retry-after-ms': '1' }),
+      jsonResponse(200, { ok: true }),
+    );
+    const res = await postJson('https://x.example/a', {}, {}, signal());
+    expect(res.status).toBe(200);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('retries a 409 after retry-after-ms and then succeeds', async () => {
+    const calls = mockFetch(
+      jsonResponse(409, { error: { message: 'conflict' } }, { 'retry-after-ms': '1' }),
+      jsonResponse(200, { ok: true }),
+    );
+    const res = await postJson('https://x.example/a', {}, {}, signal());
+    expect(res.status).toBe(200);
+    expect(calls).toHaveLength(2);
+  });
+
   it('does not retry a 400', async () => {
     const calls = mockFetch(jsonResponse(400, { error: { message: 'bad field' } }));
     await expect(postJson('https://x.example/a', {}, {}, signal())).rejects.toMatchObject({ kind: 'invalid_request' });
+    expect(calls).toHaveLength(1);
+  });
+
+  it('does not retry a 429 when quota or billing is exhausted', async () => {
+    const calls = mockFetch(
+      jsonResponse(429, { error: { message: 'quota exceeded; check billing' } }, { 'retry-after-ms': '1' }),
+    );
+    await expect(postJson('https://x.example/a', {}, {}, signal())).rejects.toMatchObject({ kind: 'permission', status: 429 });
     expect(calls).toHaveLength(1);
   });
 
