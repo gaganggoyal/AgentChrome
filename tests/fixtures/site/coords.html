@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Coordinates</title>
+    <link rel="stylesheet" href="style.css" />
+    <style>
+      #mark {
+        position: fixed;
+        left: 10%;
+        top: 20%;
+        width: 40%;
+        height: 20%;
+        font-size: 24px;
+      }
+      #result {
+        position: fixed;
+        left: 8px;
+        bottom: 8px;
+        margin: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <button id="mark" type="button">Mark</button>
+    <p id="result"></p>
+    <script>
+      document.getElementById('mark').addEventListener('click', () => {
+        document.getElementById('result').textContent = 'Clicked: Mark';
+      });
+    </script>
+  </body>
+</html>

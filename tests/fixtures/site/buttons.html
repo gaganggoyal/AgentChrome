@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Buttons</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <h1>Buttons</h1>
+    <button id="save" type="button">Save</button>
+    <p><a href="index.html">About this page</a></p>
+    <p id="result"></p>
+    <script>
+      document.getElementById('save').addEventListener('click', () => {
+        document.getElementById('result').textContent = 'Clicked: Save';
+      });
+    </script>
+  </body>
+</html>

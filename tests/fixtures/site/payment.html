@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Payment</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <h1>Payment</h1>
+    <form id="pay" autocomplete="off">
+      <label>Password <input name="password" type="password" autocomplete="new-password" /></label>
+      <label>Card number <input name="card" autocomplete="cc-number" inputmode="numeric" /></label>
+      <label>Name on card <input name="ccname" autocomplete="cc-name" /></label>
+      <button type="submit">Pay now</button>
+    </form>
+    <pre id="result"></pre>
+    <script>
+      const form = document.getElementById('pay');
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const lines = [];
+        new FormData(form).forEach((value, key) => lines.push(key + '=' + value));
+        document.getElementById('result').textContent = lines.join('\n');
+      });
+    </script>
+  </body>
+</html>

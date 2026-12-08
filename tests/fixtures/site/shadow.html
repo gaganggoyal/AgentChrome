@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Shadow DOM</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <h1>Shadow DOM</h1>
+    <div id="host"></div>
+    <p id="result"></p>
+    <script>
+      const root = document.getElementById('host').attachShadow({ mode: 'open' });
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = 'Shadow save';
+      button.addEventListener('click', () => {
+        document.getElementById('result').textContent = 'Clicked: Shadow save';
+      });
+      root.appendChild(button);
+    </script>
+  </body>
+</html>

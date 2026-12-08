@@ -1,0 +1,38 @@
+body {
+  font: 14px/1.4 system-ui, sans-serif;
+  margin: 16px;
+}
+
+h1 {
+  font-size: 18px;
+  margin: 0 0 8px;
+}
+
+h2 {
+  font-size: 16px;
+  margin: 24px 0 8px;
+}
+
+label {
+  display: block;
+  margin: 6px 0;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}
+
+#result,
+pre {
+  white-space: pre-wrap;
+  border: 1px solid #ccc;
+  padding: 8px;
+  min-height: 1.2em;
+}
+
+.long p {
+  margin: 0 0 16px;
+}

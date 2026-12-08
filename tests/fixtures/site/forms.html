@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Forms</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <h1>Task form</h1>
+    <form id="task" autocomplete="off">
+      <label>Full name <input name="fullName" type="text" autocomplete="off" /></label>
+      <label>Email <input name="email" type="email" autocomplete="off" /></label>
+      <label>
+        Country
+        <select name="country">
+          <option value="">Choose</option>
+          <option value="ca">Canada</option>
+          <option value="mx">Mexico</option>
+        </select>
+      </label>
+      <label>Newsletter <input name="newsletter" type="checkbox" value="yes" /></label>
+      <button type="submit">Save form</button>
+    </form>
+    <pre id="task-result"></pre>
+
+    <h2>Every field</h2>
+    <form id="gallery" autocomplete="off">
+      <label>Plain text <input name="plain" type="text" autocomplete="off" /></label>
+      <label>Password <input name="password" type="password" autocomplete="new-password" /></label>
+      <label>Search <input name="search" type="search" /></label>
+      <label>Telephone <input name="tel" type="tel" /></label>
+      <label>Website <input name="url" type="url" /></label>
+      <label>Quantity <input name="number" type="number" /></label>
+      <label>Date <input name="date" type="date" /></label>
+      <label>Time <input name="time" type="time" /></label>
+      <label>Date and time <input name="datetime" type="datetime-local" /></label>
+      <label>Month <input name="month" type="month" /></label>
+      <label>Week <input name="week" type="week" /></label>
+      <label>Color <input name="color" type="color" value="#000000" /></label>
+      <label>Range <input name="range" type="range" min="0" max="10" value="3" /></label>
+      <label>Attachment <input name="file" type="file" /></label>
+      <label>Hidden token <input name="token" type="hidden" value="secret-token" /></label>
+      <label>Notes <textarea name="notes"></textarea></label>
+      <label>
+        Size
+        <select name="size">
+          <option value="s">Small</option>
+          <option value="l">Large</option>
+        </select>
+      </label>
+      <label>Gift wrap <input name="gift" type="checkbox" value="yes" /></label>
+      <label>Ship standard <input name="ship" type="radio" value="standard" /></label>
+      <label>Ship express <input name="ship" type="radio" value="express" /></label>
+      <button type="submit">Show gallery values</button>
+    </form>
+    <pre id="gallery-result"></pre>
+    <script>
+      const task = document.getElementById('task');
+      task.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const data = new FormData(task);
+        const keys = ['fullName', 'email', 'country', 'newsletter'];
+        document.getElementById('task-result').textContent = keys.map((k) => k + '=' + (data.get(k) ?? '')).join('\n');
+      });
+      const gallery = document.getElementById('gallery');
+      gallery.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const lines = [];
+        new FormData(gallery).forEach((value, key) => {
+          lines.push(key + '=' + (value instanceof File ? value.name : value));
+        });
+        document.getElementById('gallery-result').textContent = lines.join('\n');
+      });
+    </script>
+  </body>
+</html>

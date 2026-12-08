@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Long page</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <h1>Long page</h1>
+    <p id="pos">scrollY=0</p>
+    <div id="pad" class="long"></div>
+    <script>
+      const pad = document.getElementById('pad');
+      for (let i = 1; i <= 80; i++) {
+        const p = document.createElement('p');
+        p.textContent = 'Paragraph ' + i + '. Filler so this document is taller than the window and can scroll.';
+        pad.appendChild(p);
+      }
+      const pos = document.getElementById('pos');
+      window.addEventListener(
+        'scroll',
+        () => {
+          pos.textContent = 'scrollY=' + Math.round(window.scrollY);
+        },
+        { passive: true },
+      );
+    </script>
+  </body>
+</html>

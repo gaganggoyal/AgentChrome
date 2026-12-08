@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Checkout</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <h1>Checkout</h1>
+    <p>Order total $42.00</p>
+    <button id="order" type="button">Place order</button>
+    <p id="result"></p>
+    <script>
+      document.getElementById('order').addEventListener('click', () => {
+        document.getElementById('result').textContent = 'Clicked: Place order';
+      });
+    </script>
+  </body>
+</html>

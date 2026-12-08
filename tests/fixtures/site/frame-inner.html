@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Inner frame</title>
+  </head>
+  <body>
+    <button id="inside" type="button">Inside frame</button>
+    <script>
+      document.getElementById('inside').addEventListener('click', () => {
+        const result = parent.document.getElementById('result');
+        if (result) result.textContent = 'Clicked: Inside frame';
+      });
+    </script>
+  </body>
+</html>

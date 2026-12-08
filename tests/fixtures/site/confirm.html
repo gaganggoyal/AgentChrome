@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Confirm</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <h1>Confirm</h1>
+    <button id="ask" type="button">Ask to confirm</button>
+    <p id="result"></p>
+    <script>
+      document.getElementById('ask').addEventListener('click', () => {
+        const ok = confirm('Delete the draft?');
+        document.getElementById('result').textContent = ok ? 'Clicked: confirmed' : 'Clicked: dismissed';
+      });
+    </script>
+  </body>
+</html>
