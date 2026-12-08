@@ -12,6 +12,7 @@ import type {
   ModelRequest,
   ModelStreamEvent,
   ProviderErrorInfo,
+  ProviderCapabilities,
   ReasoningEffort,
   StopReason,
   TextBlock,
@@ -106,7 +107,7 @@ export class AgentLoop {
         messages,
         tools,
         maxOutputTokens: Math.min(settings.maxOutputTokens, provider.caps.maxOutputTokens),
-        reasoningEffort: provider.caps.reasoning === 'effort' ? settings.reasoningEffort : undefined,
+        reasoningEffort: effortFor(settings.reasoningEffort, provider.caps),
         parallelToolCalls: provider.caps.parallelToolCalls,
       };
 
@@ -160,12 +161,14 @@ export class AgentLoop {
       }
       cutoffRetries = 0;
 
-      const turn = await executor.runTurn(calls, signal).catch((e: unknown) => {
-        if (isAbortError(e) || signal.aborted) return null;
-        throw e;
-      });
+      const turn = await executor
+        .runTurn(calls, signal, { outputLimited: done.stopReason === 'max_tokens' })
+        .catch((e: unknown) => {
+          if (isAbortError(e) || signal.aborted) return null;
+          throw e;
+        });
       if (!turn) {
-        // Stopped inside the executor (e.g. strict injection mode): keep the conversation valid.
+        // The turn aborted before the executor returned. Store a cancellation so the conversation stays valid.
         this.pushUser(messages, calls.map(cancelledResult), 'tool_results');
         await this.deps.persist(messages);
         return { status: 'stopped' };
@@ -222,6 +225,13 @@ export class AgentLoop {
     if (this.repeatCount === LOOP_WARN_AT) return 'warn';
     return 'ok';
   }
+}
+
+/** xhigh is only defined for models that advertise it (spec 8.2). Others get high so the request stays valid. */
+function effortFor(effort: ReasoningEffort | undefined, caps: ProviderCapabilities): ReasoningEffort | undefined {
+  if (caps.reasoning !== 'effort' || effort === undefined) return undefined;
+  if (effort === 'xhigh' && caps.xhighEffort !== true) return 'high';
+  return effort;
 }
 
 function cancelledResult(c: ToolCallBlock): ToolResultBlock {

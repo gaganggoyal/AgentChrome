@@ -2,7 +2,7 @@
 // action permissions, coordinate mapping, and result rendering. Depends only on interfaces.
 
 import { escapeInvisible, boundedUrl, oneLine, quote, truncateText } from '../shared/text';
-import { CancelledError, ToolError, errorMessage, isAbortError, sleep } from '../shared/errors';
+import { ToolError, errorMessage, isAbortError, sleep } from '../shared/errors';
 import { hostOf, isControllableUrl, normalizeHost, uncontrollableLabel } from '../shared/urls';
 import { checkNavigationUrl, embeddedReadText, looksLikeExfiltration } from '../safety/url-policy';
 import { consequentialClick, consequentialEnter } from '../safety/consequential';
@@ -118,7 +118,15 @@ export class ToolExecutor {
     this.observedHost.set(tabId, hostOf(url));
   }
 
-  async runTurn(calls: ToolCallBlock[], signal: AbortSignal): Promise<TurnOutput> {
+  /**
+   * `outputLimited` is set when the assistant message stopped at max_tokens, so a tool call
+   * whose JSON did not parse was cut off (spec 9.2 step 5).
+   */
+  async runTurn(
+    calls: ToolCallBlock[],
+    signal: AbortSignal,
+    options?: { outputLimited?: boolean },
+  ): Promise<TurnOutput> {
     const { ui } = this.deps;
     const results: ToolResultBlock[] = [];
     const findings: InjectionFinding[] = [];
@@ -144,7 +152,7 @@ export class ToolExecutor {
       ui.emit({ type: 'tool_started', callId: call.id, name: call.name, input: call.input, description: describeCall(call) });
       let out: CallOutcome;
       try {
-        out = await this.executeOne(call, signal);
+        out = await this.executeOne(call, signal, options?.outputLimited === true);
       } catch (e) {
         if (isAbortError(e) || signal.aborted) {
           cancelled = true;
@@ -217,16 +225,24 @@ export class ToolExecutor {
             signal,
           )
           .catch(() => 'Stop');
-        if (answer.trim().toLowerCase() !== 'continue') throw new CancelledError();
+        if (answer.trim().toLowerCase() !== 'continue') {
+          // The calls already ran and the panel showed their results. Stopping must not replace them.
+          cancelled = true;
+          extra.push(text('The user stopped the task after a possible prompt injection on the page.'));
+        }
       }
     }
     return { results, extra, cancelled };
   }
 
-  private async executeOne(call: ToolCallBlock, signal: AbortSignal): Promise<CallOutcome> {
+  private async executeOne(call: ToolCallBlock, signal: AbortSignal, outputLimited: boolean): Promise<CallOutcome> {
     if (call.parseError) {
+      // Spec 9.2 step 5 names one sentence for a call cut off by the output limit. Any other bad
+      // JSON keeps the parse detail, so the model can fix that call.
       throw new ToolError(
-        `Error: the arguments for ${oneLine(call.name, 60)} could not be parsed (${oneLine(call.parseError, 200)}). Send the call again with valid JSON.`,
+        outputLimited
+          ? 'Error: the tool call was cut off (output limit reached). Send it again.'
+          : `Error: the arguments for ${oneLine(call.name, 60)} could not be parsed (${oneLine(call.parseError, 200)}). Send the call again with valid JSON.`,
       );
     }
     if (!isToolName(call.name)) throw new ToolError(`Error: unknown tool ${JSON.stringify(oneLine(call.name, 60))}.`);
@@ -490,10 +506,8 @@ export class ToolExecutor {
             ? modelPointToCss({ x: s.x, y: s.y }, frame, this.deps.caps.coordinateSpace)
             : { x: frame.cssWidth / 2, y: frame.cssHeight / 2 };
         const r = await driver.scroll(tabId, point, s.direction, s.amount);
-        return done(
-          `Scrolled ${s.direction}.` +
-            (r.moved ? '' : ' Nothing moved: the page or panel may already be at its end, or the point is over something that does not scroll.'),
-        );
+        // Spec 7.3: these two sentences, so a scroll that did nothing is visible to the model.
+        return done(r.moved ? `Scrolled ${s.direction}.` : `Scrolled ${s.direction}. The page did not move.`);
       }
       case 'scroll_to': {
         const { ref } = input as Inputs['scroll_to'];
@@ -517,12 +531,10 @@ export class ToolExecutor {
         const k = input as Inputs['key'];
         const chords = parseKeySequence(k.text);
         const focused = await page.focusedElement(tabId).catch(() => null);
-        // Before any key is pressed: Tab or an arrow moves focus, so the later Enter is not on `focused`.
-        if (activationAfterFocusMove(chords, focused)) {
-          throw new ToolError(
-            'Error: Enter or Space after Tab or an arrow key can activate a different control. Send them as separate key calls.',
-          );
-        }
+        // The driver presses the whole list `repeat` times. Two copies expose an Enter that lands
+        // after a Tab from the previous pass; one pass of "Enter Tab" does not (spec 12.6).
+        const played = k.repeat > 1 ? [...chords, ...chords] : chords;
+        if (activationAfterFocusMove(played, focused)) throw new ToolError(FOCUS_THEN_ACTIVATE);
         if (chords.some(chordInsertsText)) this.refuseSensitive(focused);
         // Enter, or Space on a button, activates that control. A text field stays on consequentialEnter:
         // its label ("Order number") would otherwise ask on every Enter (spec 12.6).
@@ -536,6 +548,8 @@ export class ToolExecutor {
         const h = input as Inputs['hold_key'];
         const chords = parseKeySequence(h.text);
         const focused = await page.focusedElement(tabId).catch(() => null);
+        // Holding Tab then Enter presses Enter on whatever Tab focused. Same refusal as key, before the hold (spec 12.6).
+        if (activationAfterFocusMove(chords, focused)) throw new ToolError(FOCUS_THEN_ACTIVATE);
         // Holding Enter or Space activates the focused control, same as key (spec 12.6).
         if (keyboardActivates(focused, chords)) await this.confirmConsequentialClick(name, focused, host, tab.url, signal);
         else if (chords.some(chordIsEnter)) await this.confirmEnter(name, focused, host, tab.url, signal);
@@ -695,15 +709,18 @@ export class ToolExecutor {
     const blocked = domains.filter((d) => this.deps.permissions.isBlocked(d));
     if (blocked.length) throw new ToolError(`Error: these domains are blocked by the user's site settings: ${blocked.join(', ')}.`);
     const r = await this.deps.ui.approvePlan({ domains, approach: plan.approach }, signal);
+    // Spec 7.3 names the first sentence. The rest tells the model what it may do next.
     if (!r.approved) {
       throw new ToolError(
-        `The user rejected the plan${r.feedback ? `: ${quote(r.feedback, 1000)}` : '.'} Revise the plan and call update_plan again, or use ask_user.`,
+        r.feedback
+          ? `Plan rejected: ${quote(r.feedback, 1000)}. Revise the plan and call update_plan again, or use ask_user.`
+          : 'Plan rejected. Revise the plan and call update_plan again, or use ask_user.',
       );
     }
     this.deps.permissions.grantForRun(domains);
     return {
       isError: false,
-      content: [text(`The user approved the plan. You may act on: ${domains.join(', ')}.${r.feedback ? ` User note: ${quote(r.feedback, 1000)}` : ''}`)],
+      content: [text(`Plan approved. You may act on: ${domains.join(', ')}.${r.feedback ? ` User note: ${quote(r.feedback, 1000)}` : ''}`)],
     };
   }
 
@@ -787,6 +804,10 @@ function keyboardActivates(el: ElementSummary | null, chords: readonly KeyChord[
   if (!el || !isActivationControl(el)) return false;
   return chords.some((c) => chordIsEnter(c) || (isButtonControl(el) && chordIsSpace(c)));
 }
+
+/** Enter or Space after Tab or an arrow cannot be checked on the element focused at the start (spec 12.6). */
+const FOCUS_THEN_ACTIVATE =
+  'Error: Enter or Space after Tab or an arrow key can activate a different control. Send them as separate key calls.';
 
 /**
  * True when Enter or Space comes after a key that moves focus, in the same call (spec 12.6).

@@ -16,6 +16,7 @@ const CapsOverride = z
     imagesInToolResults: z.boolean().optional(),
     parallelToolCalls: z.boolean().optional(),
     reasoning: z.enum(['none', 'effort']).optional(),
+    xhighEffort: z.boolean().optional(),
     coordinateSpace: z.enum(['pixels', 'normalized_1000']).optional(),
     maxImageLongEdge: z.number().int().min(256).max(4096).optional(),
     maxImagePixels: z.number().int().min(65_536).max(16_000_000).optional(),
@@ -55,7 +56,7 @@ export const SettingsSchema = z.object({
     .transform((r) => Object.fromEntries(Object.entries(r).filter((e): e is [string, ProviderEntry] => e[1] !== null))),
   defaultModel: ModelRef.optional().catch(undefined),
   mode: z.enum(['ask', 'plan', 'auto']).catch('ask').default('ask'),
-  reasoningEffort: z.enum(['low', 'medium', 'high']).catch('medium').default('medium'),
+  reasoningEffort: z.enum(['low', 'medium', 'high', 'xhigh']).catch('medium').default('medium'),
   sites: z
     .object({
       blockedExtra: hostList.default([]),

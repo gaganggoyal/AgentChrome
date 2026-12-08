@@ -87,7 +87,7 @@ export interface ToolDef {
   parameters: JsonSchema;
 }
 
-export type ReasoningEffort = 'low' | 'medium' | 'high';
+export type ReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh';
 
 export interface ModelRequest {
   model: string;
@@ -144,6 +144,8 @@ export interface ProviderCapabilities {
   imagesInToolResults: boolean;
   parallelToolCalls: boolean;
   reasoning: 'none' | 'effort';
+  /** Accepts reasoning effort `xhigh` (spec 8.2). Absent means no. */
+  xhighEffort?: boolean;
   coordinateSpace: CoordinateSpace;
   maxImageLongEdge: number;
   maxImagePixels: number;

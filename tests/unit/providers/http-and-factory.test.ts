@@ -116,6 +116,11 @@ describe('registry and factory', () => {
     expect(resolveCaps('xai', 'grok-4.7', { imagesInToolResults: true }).imagesInToolResults).toBe(false);
     expect(resolveCaps('ollama', 'llava', { imagesInToolResults: true }).imagesInToolResults).toBe(false);
     expect(resolveCaps('openai', 'x', { maxImageLongEdge: 99_999 }).maxImageLongEdge).toBe(4096);
+    expect(resolveCaps('xai', 'grok-4.7').xhighEffort).toBe(true);
+    expect(resolveCaps('xai', 'grok-4.6').xhighEffort).toBe(true);
+    expect(resolveCaps('xai', 'grok-4.3').xhighEffort).toBeUndefined();
+    expect(resolveCaps('xai', 'grok-4.3', { xhighEffort: true }).xhighEffort).toBe(true);
+    expect(resolveCaps('xai', 'grok-4.7', { xhighEffort: false }).xhighEffort).toBe(false);
   });
 
   it('creates the right client for each preset', () => {

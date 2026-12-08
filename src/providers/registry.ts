@@ -93,8 +93,9 @@ export const PRESETS: Record<PresetId, ProviderPreset> = {
     needsKey: true,
     defaultModel: 'grok-4.7',
     models: [
-      { id: 'grok-4.7', label: 'Grok 4.7', caps: { contextWindow: 500_000 } },
-      { id: 'grok-4.6', label: 'Grok 4.6' },
+      // xhigh is a grok-4.6+ effort (spec 8.2). Older Grok models do not list it.
+      { id: 'grok-4.7', label: 'Grok 4.7', caps: { contextWindow: 500_000, xhighEffort: true } },
+      { id: 'grok-4.6', label: 'Grok 4.6', caps: { xhighEffort: true } },
       { id: 'grok-4.3', label: 'Grok 4.3' },
     ],
     caps: { ...FIRST_PARTY, imagesInToolResults: false, coordinateSpace: 'pixels', contextWindow: 128_000 },

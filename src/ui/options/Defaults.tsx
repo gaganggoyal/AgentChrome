@@ -12,6 +12,7 @@ const EFFORTS: Array<{ id: Settings['reasoningEffort']; label: string }> = [
   { id: 'low', label: 'Low' },
   { id: 'medium', label: 'Medium' },
   { id: 'high', label: 'High' },
+  { id: 'xhigh', label: 'Extra high' },
 ];
 
 export function Defaults({ settings, keyed }: { settings: Settings; keyed: ReadonlySet<string> }) {

@@ -403,7 +403,7 @@ function CapsEditor({ id, entry }: { id: string; entry: ProviderEntry }) {
       if (Object.keys(next).length) x.capsOverride[model] = next;
       else delete x.capsOverride[model];
     });
-  const triSelect = (key: 'vision' | 'imagesInToolResults' | 'parallelToolCalls', label: string) => (
+  const triSelect = (key: 'vision' | 'imagesInToolResults' | 'parallelToolCalls' | 'xhighEffort', label: string) => (
     <Field label={label} hint={`Now: ${resolved[key] ? 'yes' : 'no'}`}>
       <select
         className={inputClass}
@@ -470,6 +470,7 @@ function CapsEditor({ id, entry }: { id: string; entry: ProviderEntry }) {
             <option value="none">Don’t send</option>
           </select>
         </Field>
+        {triSelect('xhighEffort', 'Extra high effort')}
         <Field label="Context window (tokens)" hint={`Now: ${resolved.contextWindow.toLocaleString()}`}>
           <NumberInput
             value={override.contextWindow ?? resolved.contextWindow}
